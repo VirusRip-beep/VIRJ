@@ -12,23 +12,69 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
 from aiogram.exceptions import TelegramBadRequest
 
 import os
-import asyncio
-import os
-# Путь к базе данных в папке data
-DB_PATH = os.path.join(os.getcwd(), 'data', 'VIR.db')
+from supabase import create_client, Client
+
+# Путь к базе данных
+DB_PATH = os.path.join(os.getcwd(), 'VIR.db')
 
 def get_db_connection():
     return sqlite3.connect(DB_PATH)
-# ... (остальные твои импорты)
 
-# ==========================================\n# 1. НАСТРОЙКИ И ТОКЕН \n# ==========================================\nTOKEN = os.getenv('BOT_TOKEN') # Загрузится автоматически на хостинге
-ADMIN_ID = int(os.getenv('ADMIN_ID', '7463968638')) # Твой ID администратора
+# Настройки Supabase для облачного сохранения файла базы данных
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+def download_db_from_supabase():
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        print("Supabase не настроен, работаем локально.")
+        return
+    try:
+        supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+        response = supabase.storage.from_("bot_backup").download("VIR.db")
+        with open(DB_PATH, "wb") as f:
+            f.write(response)
+        print("База данных успешно загружена из Supabase!")
+    except Exception as e:
+        print(f"Не удалось загрузить БД (возможно, это первый запуск): {e}")
+
+def upload_db_to_supabase():
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        return
+    try:
+        if os.path.exists(DB_PATH):
+            supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+            with open(DB_PATH, "rb") as f:
+                supabase.storage.from_("bot_backup").upload(
+                    path="VIR.db", 
+                    file=f, 
+                    file_options={"x-upsert": "true"}
+                )
+            print("Бэкап базы данных успешно отправлен в Supabase!")
+    except Exception as e:
+        print(f"Ошибка сохранения бэкапа: {e}")
+
+async def auto_backup_loop():
+    while True:
+        await asyncio.sleep(300) # Сохранять каждые 5 минут
+        upload_db_to_supabase()
+
+# ==========================================
+# 1. НАСТРОЙКИ И ТОКЕН 
+# ==========================================
+TOKEN = os.getenv('BOT_TOKEN') 
+ADMIN_ID = int(os.getenv('ADMIN_ID', '7463968638')) 
 CURRENCY = 'VIR'
 GIF_URL = 'https://t.me/CHAT_VIRUSA/42830'
 ROUND_DURATION = 15     
 
 if not TOKEN:
     raise ValueError("Критическая ошибка: Переменная окружения BOT_TOKEN не задана!")
+
+bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode='HTML'))
+dp = Dispatcher()
+
+# ... ТУТ ИДЕТ ВЕСЬ ОСТАЛЬНОЙ ТВОЙ КОД БОТА БЕЗ ИЗМЕНЕНИЙ ...
+# (Вставляй сюда абсолютно все функции, которые были у тебя в оригинальном файле)
 
 bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode='HTML'))
 dp = Dispatcher()
@@ -1811,13 +1857,10 @@ async def check_and_activate_promo(message: types.Message):
 # 14. ЗАПУСК БОТА
 # ==========================================
 async def main():
-    init_db()
-    asyncio.create_task(giveaway_scheduler())
-    print("Бот запущен!")
+    download_db_from_supabase() # Скачиваем базу при старте
+    init_db() 
+    asyncio.create_task(auto_backup_loop()) # Запускаем авто-сохранение
     await dp.start_polling(bot)
 
-if __name__ == '__main__':
-    try:
-        asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
-        print("Бот остановлен")
+if __name__ == "__main__":
+    asyncio.run(main())
